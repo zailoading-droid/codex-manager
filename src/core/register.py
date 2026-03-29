@@ -794,16 +794,9 @@ class RegistrationEngine:
                     return None, phase_result
 
                 attempt_timeout = max(1, min(remaining_timeout, poll_interval))
-                code = self.email_service.get_verification_code(
-                    email=self.email,
-                    email_id=email_id,
-                    timeout=attempt_timeout,
-                    pattern=OTP_CODE_PATTERN,
-                    otp_sent_at=context.otp_sent_at,
-                )
-
-                if code:
-                    self._log(f"成功获取验证码: {code}")
+                
+                # === 第一次获取验证码前的详细日志 ===
+                self._log(f\"[DEBUG] 即将调用 get_verification_code，参数如下:\")\n                self._log(f\"  - email: {self.email}\")\n                self._log(f\"  - email_id (service_id): {email_id}\")\n                self._log(f\"  - timeout: {attempt_timeout}\")\n                self._log(f\"  - pattern: {OTP_CODE_PATTERN}\")\n                self._log(f\"  - otp_sent_at: {context.otp_sent_at}\")\n                self._log(f\"  - email_service 类型: {self.email_service.service_type.value}\")\n                self._log(f\"  - email_info 完整内容: {json.dumps(self.email_info, indent=4, default=str) if self.email_info else 'None'}\")\n                \n                code = self.email_service.get_verification_code(\n                    email=self.email,\n                    email_id=email_id,\n                    timeout=attempt_timeout,\n                    pattern=OTP_CODE_PATTERN,\n                    otp_sent_at=context.otp_sent_at,\n                )\n\n                if code:\n                    self._log(f\"成功获取验证码: {code}\")
                     phase_result = self._record_phase_result(
                         PhaseResult(
                             phase=PHASE_OTP_SECONDARY,
