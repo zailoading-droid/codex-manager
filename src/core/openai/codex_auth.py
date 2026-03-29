@@ -92,6 +92,7 @@ class CodexAuthEngine(RegistrationEngine):
         若页面未显式暴露 workspace_id，再回退到 Cookie 解析路径。
         """
         if not self.session or not self.oauth_start:
+            self._log("[DEBUG] session 或 oauth_start 为空", "warning")
             return None
 
         auth_target = consent_url or self.oauth_start.auth_url
@@ -101,16 +102,38 @@ class CodexAuthEngine(RegistrationEngine):
             response = self.session.get(auth_target, timeout=20)
             self._log_timed_http_result("获取 consent 页面", started_at, response)
 
+            # 记录响应详情
+            status_code = getattr(response, "status_code", None)
+            response_text = response.text or ""
+            response_url = str(getattr(response, "url", "") or "").strip()
+            
+            self._log(f"[DEBUG] 响应状态码: {status_code}")
+            self._log(f"[DEBUG] 响应大小: {len(response_text)} 字符")
+            self._log(f"[DEBUG] 响应 URL: {response_url[:120]}...")
+            self._log(f"[DEBUG] 响应摘要: {response_text[:500]}...")
+            
+            # 记录 Cookie 信息
+            if hasattr(response, "cookies") or hasattr(self.session, "cookies"):
+                cookies_obj = getattr(response, "cookies", None) or getattr(self.session, "cookies", None)
+                if cookies_obj:
+                    self._log(f"[DEBUG] Cookie 列表: {dict(cookies_obj) if hasattr(cookies_obj, '__iter__') else cookies_obj}")
+                else:
+                    self._log("[DEBUG] Cookie 为空")
+
             workspace_id = self._extract_workspace_id_from_response(
                 response=response,
-                html=response.text or "",
-                url=str(getattr(response, "url", "") or "").strip(),
+                html=response_text,
+                url=response_url,
             )
             if workspace_id:
                 self._log(f"Workspace ID: {workspace_id}")
                 return workspace_id
+            else:
+                self._log("[DEBUG] _extract_workspace_id_from_response 返回 None")
         except Exception as e:
             self._log(f"请求 consent 页面失败: {e}", "warning")
+            import traceback
+            self._log(f"[DEBUG] 异常追踪: {traceback.format_exc()}", "warning")
 
         self._log("consent 页面缺少 workspace_id，回退到 Cookie 解析路径", "warning")
         return RegistrationEngine._get_workspace_id(self)

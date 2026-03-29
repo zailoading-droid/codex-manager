@@ -916,19 +916,32 @@ class RegistrationEngine:
             )
             found_cookie = False
 
+            self._log("[DEBUG] 开始从 Cookie 提取 Workspace ID")
+            self._log(f"[DEBUG] Session 对象: {type(self.session)}")
+            
+            if not hasattr(self.session, 'cookies'):
+                self._log("[DEBUG] Session 没有 cookies 属性", "warning")
+                return None
+            
+            all_cookies = dict(self.session.cookies)
+            self._log(f"[DEBUG] 所有 Cookie: {all_cookies}")
+
             for cookie_name in cookie_names:
                 auth_cookie = self.session.cookies.get(cookie_name)
+                self._log(f"[DEBUG] 尝试提取 Cookie '{cookie_name}': {auth_cookie[:100] if auth_cookie else 'None'}")
                 if not auth_cookie:
                     continue
 
                 found_cookie = True
                 workspace_id = self._extract_workspace_id_from_cookie(auth_cookie)
+                self._log(f"[DEBUG] 从 '{cookie_name}' 提取的 workspace_id: {workspace_id}")
                 if workspace_id:
                     self._log(f"Workspace ID: {workspace_id}")
                     return workspace_id
 
             if not found_cookie:
                 self._log("未能获取到授权 Cookie", "error")
+                self._log(f"[DEBUG] 预期的 Cookie 名称: {cookie_names}", "warning")
                 return None
 
             self._log("授权 Cookie 里没有 workspace 信息", "error")
@@ -936,19 +949,31 @@ class RegistrationEngine:
 
         except Exception as e:
             self._log(f"获取 Workspace ID 失败: {e}", "error")
+            import traceback
+            self._log(f"[DEBUG] 异常追踪: {traceback.format_exc()}", "error")
             return None
 
     def _extract_workspace_id_from_cookie(self, cookie_value: str) -> Optional[str]:
         """从授权 Cookie 中提取 Workspace ID。"""
-        for auth_json in self._decode_cookie_json_candidates(cookie_value):
+        self._log(f"[DEBUG] _extract_workspace_id_from_cookie: 处理 Cookie，长度={len(cookie_value)}")
+        
+        candidates = self._decode_cookie_json_candidates(cookie_value)
+        self._log(f"[DEBUG] _decode_cookie_json_candidates 返回 {len(candidates)} 个候选")
+        
+        for idx, auth_json in enumerate(candidates):
+            self._log(f"[DEBUG] 处理第 {idx+1} 个候选 JSON: {str(auth_json)[:200]}...")
             workspace_id = self._extract_workspace_id_from_auth_json(auth_json)
+            self._log(f"[DEBUG] _extract_workspace_id_from_auth_json 返回: {workspace_id}")
             if workspace_id:
                 return workspace_id
+        
+        self._log("[DEBUG] _extract_workspace_id_from_cookie: 所有候选都返回 None")
         return None
 
     def _extract_workspace_id_from_text(self, text: str) -> Optional[str]:
         """从 HTML/脚本文本中提取 Workspace ID。"""
         if not text:
+            self._log("[DEBUG] _extract_workspace_id_from_text: text 为空")
             return None
 
         patterns = [
@@ -962,24 +987,33 @@ class RegistrationEngine:
             r'"default_workspace"\s*:\s*\{[^{}]*"id"\s*:\s*"([^"]+)"',
             r'"active_workspace"\s*:\s*\{[^{}]*"id"\s*:\s*"([^"]+)"',
         ]
-        for pattern in patterns:
+        
+        for idx, pattern in enumerate(patterns):
             match = re.search(pattern, text)
             if match:
                 workspace_id = str(match.group(1) or "").strip()
+                self._log(f"[DEBUG] _extract_workspace_id_from_text: 模式 {idx} 匹配，workspace_id={workspace_id}")
                 if workspace_id:
                     return workspace_id
+        
+        self._log("[DEBUG] _extract_workspace_id_from_text: 未返回任何匹配")
         return None
 
     def _extract_workspace_id_from_url(self, url: str) -> Optional[str]:
         """从 URL 查询参数或片段中提取 Workspace ID。"""
         if not url:
+            self._log("[DEBUG] _extract_workspace_id_from_url: url 为空")
             return None
 
         import urllib.parse
 
         parsed = urllib.parse.urlparse(url)
+        self._log(f"[DEBUG] _extract_workspace_id_from_url: URL={url[:100]}..., query={parsed.query[:100] if parsed.query else 'None'}")
+        
         for raw_query in (parsed.query, parsed.fragment):
             query = urllib.parse.parse_qs(raw_query)
+            self._log(f"[DEBUG] _extract_workspace_id_from_url: 解析后的查询参数={query}")
+            
             for key in (
                 "workspace_id",
                 "workspaceId",
@@ -989,8 +1023,11 @@ class RegistrationEngine:
                 values = query.get(key) or []
                 if values:
                     workspace_id = str(values[0] or "").strip()
+                    self._log(f"[DEBUG] _extract_workspace_id_from_url: 从参数 '{key}' 提取 workspace_id={workspace_id}")
                     if workspace_id:
                         return workspace_id
+        
+        self._log("[DEBUG] _extract_workspace_id_from_url: 未找到任何参数")
         return None
 
     def _decode_cookie_json_candidates(self, cookie_value: str) -> list[Dict[str, Any]]:
@@ -1000,8 +1037,10 @@ class RegistrationEngine:
 
         if "." in cookie_value:
             candidates.extend(cookie_value.split("."))
+        
+        self._log(f"[DEBUG] _decode_cookie_json_candidates: 准备解码 {len(candidates)} 个候选 (完整+分段)")
 
-        for candidate in candidates:
+        for idx, candidate in enumerate(candidates):
             raw = (candidate or "").strip()
             if not raw:
                 continue
@@ -1009,28 +1048,38 @@ class RegistrationEngine:
             pad = "=" * ((4 - (len(raw) % 4)) % 4)
             try:
                 decoded = base64.urlsafe_b64decode((raw + pad).encode("ascii"))
-            except Exception:
+                self._log(f"[DEBUG] 候选 {idx}: Base64 解码成功，原始长度={len(raw)}，解码后长度={len(decoded)}")
+            except Exception as e:
+                self._log(f"[DEBUG] 候选 {idx}: Base64 解码失败 - {e}")
                 continue
 
             try:
                 payload = json.loads(decoded.decode("utf-8"))
-            except Exception:
+                self._log(f"[DEBUG] 候选 {idx}: JSON 解析成功")
+            except Exception as e:
+                self._log(f"[DEBUG] 候选 {idx}: JSON 解析失败 - {e}")
                 continue
 
             if isinstance(payload, dict):
                 decoded_objects.append(payload)
+                self._log(f"[DEBUG] 候选 {idx}: 添加为有效候选，当前总计 {len(decoded_objects)} 个")
 
+        self._log(f"[DEBUG] _decode_cookie_json_candidates: 最终返回 {len(decoded_objects)} 个有效候选")
         return decoded_objects
 
     def _extract_workspace_id_from_auth_json(self, auth_json: Dict[str, Any]) -> Optional[str]:
         """从解码后的授权 JSON 中提取 Workspace ID。"""
+        self._log(f"[DEBUG] _extract_workspace_id_from_auth_json: JSON keys={list(auth_json.keys())}")
+        
         workspaces = auth_json.get("workspaces") or []
         if isinstance(workspaces, list):
-            for workspace in workspaces:
+            self._log(f"[DEBUG] 发现 'workspaces' 数组，长度={len(workspaces)}")
+            for idx, workspace in enumerate(workspaces):
                 if not isinstance(workspace, dict):
                     continue
 
                 workspace_id = str(workspace.get("id") or "").strip()
+                self._log(f"[DEBUG] workspaces[{idx}].id={workspace_id}")
                 if workspace_id:
                     return workspace_id
 
@@ -1044,6 +1093,7 @@ class RegistrationEngine:
         ):
             workspace_id = str(auth_json.get(key) or "").strip()
             if workspace_id:
+                self._log(f"[DEBUG] 从顶级字段 '{key}' 获得 workspace_id={workspace_id}")
                 return workspace_id
 
         for key in (
@@ -1058,9 +1108,11 @@ class RegistrationEngine:
                 continue
 
             workspace_id = str(workspace.get("id") or "").strip()
+            self._log(f"[DEBUG] 从对象 '{key}.id' 获得 workspace_id={workspace_id}")
             if workspace_id:
                 return workspace_id
 
+        self._log("[DEBUG] _extract_workspace_id_from_auth_json: 未找到任何 workspace_id")
         return None
 
     def _extract_workspace_id_from_response(
@@ -1074,24 +1126,34 @@ class RegistrationEngine:
         response_text = html if html is not None else str(getattr(response, "text", "") or "")
         candidate_url = url or response_url
 
+        self._log(f"[DEBUG] _extract_workspace_id_from_response: response_text 长度={len(response_text) if response_text else 0}")
+        self._log(f"[DEBUG] _extract_workspace_id_from_response: candidate_url={candidate_url[:100]}...")
+        
         if response is not None:
             try:
                 payload = response.json()
-            except Exception:
+                self._log(f"[DEBUG] response.json() 成功")
+            except Exception as e:
+                self._log(f"[DEBUG] response.json() 失败: {e}")
                 payload = None
             workspace_id = self._extract_workspace_id_from_response_payload(payload)
+            self._log(f"[DEBUG] _extract_workspace_id_from_response_payload 结果: {workspace_id}")
             if workspace_id:
                 return workspace_id
 
-        for extractor in (
-            lambda: self._extract_workspace_id_from_html(response_text),
-            lambda: self._extract_workspace_id_from_text(response_text),
-            lambda: self._extract_workspace_id_from_url(candidate_url),
-        ):
-            workspace_id = extractor()
+        extractors = [
+            ("html", lambda: self._extract_workspace_id_from_html(response_text)),
+            ("text", lambda: self._extract_workspace_id_from_text(response_text)),
+            ("url", lambda: self._extract_workspace_id_from_url(candidate_url)),
+        ]
+        
+        for extractor_name, extractor_func in extractors:
+            workspace_id = extractor_func()
+            self._log(f"[DEBUG] _extract_workspace_id_from_{extractor_name} 结果: {workspace_id}")
             if workspace_id:
                 return workspace_id
 
+        self._log("[DEBUG] 所有提取方都返回 None")
         return None
 
     def _extract_workspace_id_from_response_payload(self, payload: Any, depth: int = 0) -> Optional[str]:
@@ -1150,18 +1212,23 @@ class RegistrationEngine:
 
     def _extract_workspace_id_from_html(self, html: str) -> Optional[str]:
         if not html:
+            self._log("[DEBUG] _extract_workspace_id_from_html: html 为空")
             return None
 
         patterns = [
             r'name="workspace_id"[^>]*value="([^"]+)"',
             r"name='workspace_id'[^>]*value='([^']+)'",
         ]
-        for pattern in patterns:
+        
+        for idx, pattern in enumerate(patterns):
             match = re.search(pattern, html)
             if match:
                 workspace_id = str(match.group(1) or "").strip()
+                self._log(f"[DEBUG] _extract_workspace_id_from_html: 模式 {idx} 匹配，workspace_id={workspace_id}")
                 if workspace_id:
                     return workspace_id
+        
+        self._log("[DEBUG] _extract_workspace_id_from_html: 未找到隐藏字段")
         return None
 
     def _extract_hidden_input_value(self, html: str, input_name: str) -> Optional[str]:
