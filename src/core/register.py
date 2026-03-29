@@ -374,6 +374,10 @@ class RegistrationEngine:
 
             self.email = self.email_info["email"]
             self._log(f"成功创建邮箱: {self.email}")
+            # === 邮箱生成后的详细日志 ===
+            self._log(f"[DEBUG] 邮箱信息详情: {json.dumps(self.email_info, indent=2, default=str)}")
+            self._log(f"[DEBUG] 邮箱 Keys: {list(self.email_info.keys())}")
+            self._log(f"[DEBUG] email_service_id 将为: {self.email_info.get('service_id')}")
             return True
 
         except Exception as e:
@@ -1922,6 +1926,27 @@ class RegistrationEngine:
                 metadata["verification_state"] = verification_state
 
             with get_db() as db:
+                # === DB 写入前的参数日志 ===
+                db_params = {
+                    "email": result.email,
+                    "password": result.password,
+                    "client_id": settings.openai_client_id,
+                    "session_token": result.session_token[:20] + "..." if result.session_token else None,
+                    "email_service": self.email_service.service_type.value,
+                    "email_service_id": self.email_info.get("service_id") if self.email_info else None,
+                    "account_id": result.account_id,
+                    "workspace_id": result.workspace_id,
+                    "access_token": result.access_token[:20] + "..." if result.access_token else None,
+                    "refresh_token": result.refresh_token[:20] + "..." if result.refresh_token else None,
+                    "id_token": result.id_token[:20] + "..." if result.id_token else None,
+                    "cookies": result.cookies[:20] + "..." if result.cookies else None,
+                    "proxy_used": self.proxy_url,
+                    "extra_data_keys": list(metadata.keys()) if metadata else [],
+                    "source": result.source
+                }
+                self._log(f"[DEBUG] 即将写入数据库的账户参数:\n{json.dumps(db_params, indent=2, ensure_ascii=False)}")
+                self._log(f"[DEBUG] email_info 完整内容: {json.dumps(self.email_info, indent=2, default=str) if self.email_info else 'None'}")
+                
                 # 保存账户信息
                 account = crud.create_account(
                     db,
